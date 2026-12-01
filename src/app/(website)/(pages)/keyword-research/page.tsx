@@ -1,26 +1,31 @@
 
-
 "use client";
 
 import { useState } from "react";
 
+type EtsyPrice = {
+  amount: number;
+  divisor: number;
+  currency_code: string;
+};
+
 type EtsyListing = {
   listing_id: number;
   title: string;
+  description?: string;
   url?: string;
-  price?: {
-    amount: number;
-    divisor: number;
-    currency_code: string;
-  };
-  images?: {
-    url_75x75?: string;
-    url_170x135?: string;
-    url_570xN?: string;
-  }[];
+  state?: string;
   tags?: string[];
-  shop_id?: number;
+  views?: number;
+  num_favorers?: number;
+  quantity?: number;
   creation_timestamp?: number;
+  created_timestamp?: number;
+  last_modified_timestamp?: number;
+  updated_timestamp?: number;
+  taxonomy_id?: number;
+  listing_type?: string;
+  price?: EtsyPrice;
 };
 
 type EtsyResponse = {
@@ -39,122 +44,120 @@ export default function KeywordResearchPage() {
   const [error, setError] = useState("");
   const [hasSearched, setHasSearched] = useState(false);
 
+  // Etsy-supported search filters
+  const [minPrice, setMinPrice] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
+  const [taxonomyId, setTaxonomyId] = useState("");
+  const [shopLocation, setShopLocation] = useState("");
+  const [buyerCountry, setBuyerCountry] = useState("");
+  const [sortOn, setSortOn] = useState("score");
+  const [sortOrder, setSortOrder] = useState("desc");
+
   const limit = 20;
 
   async function searchKeyword(nextOffset = 0) {
     const term = keyword.trim();
 
     if (!term) {
-      setError("Please enter a keyword.");
+      setError("Please enter a keyword to research.");
       return;
     }
 
     setLoading(true);
     setError("");
-    setHasSearched(true);
-    setSearchedKeyword(term);
 
     try {
+      const params = new URLSearchParams({
+        keywords: term,
+        limit: String(limit),
+        offset: String(nextOffset),
+        sort_on: sortOn,
+        sort_order: sortOrder,
+      });
+
+      if (minPrice.trim()) {
+        params.set("min_price", minPrice.trim());
+      }
+
+      if (maxPrice.trim()) {
+        params.set("max_price", maxPrice.trim());
+      }
+
+      if (taxonomyId.trim()) {
+        params.set("taxonomy_id", taxonomyId.trim());
+      }
+
+      if (shopLocation.trim()) {
+        params.set("shop_location", shopLocation.trim());
+      }
+
+      if (buyerCountry.trim()) {
+        params.set("buyer_country", buyerCountry.trim().toUpperCase());
+      }
+
       const response = await fetch(
-        `/api/keyword-research?keywords=${encodeURIComponent(
-          term
-        )}&limit=${limit}&offset=${nextOffset}`
+        `/api/keyword-research?${params.toString()}`
       );
 
       const data: EtsyResponse = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.error || "Keyword search failed.");
+        throw new Error(
+          data.error || "Keyword research failed."
+        );
       }
 
-      const results = data.results ?? [];
-
-      setListings(results);
-      setTotal(data.count ?? results.length);
+      setListings(data.results ?? []);
+      setTotal(data.count ?? 0);
       setOffset(nextOffset);
-
-      if (results.length === 0) {
-        setError("No listings were found for this keyword.");
-      }
+      setSearchedKeyword(term);
+      setHasSearched(true);
     } catch (err) {
       setListings([]);
       setTotal(0);
       setError(
         err instanceof Error
           ? err.message
-          : "Something went wrong. Please try again."
+          : "Something went wrong."
       );
     } finally {
       setLoading(false);
     }
   }
 
-  const prices = listings
-    .map((listing) => {
-      const price = listing.price;
+  // Actual tags from the listings returned by Etsy.
+  const relatedTags = Array.from(
+    new Set(
+      listings.flatMap((listing) => listing.tags ?? [])
+    )
+  );
 
-      if (!price || !price.divisor) return null;
+  
+const formatPrice = (price: {
+  amount: number;
+  divisor: number;
+  currency_code: string;
+}) => {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: price.currency_code,
+  }).format(price.amount / price.divisor);
+};
 
-      const amount = price.amount / price.divisor;
 
-      return Number.isFinite(amount) && amount >= 0
-        ? amount
-        : null;
-    })
-    .filter((price): price is number => price !== null);
-
-  const averagePrice = prices.length
-    ? prices.reduce((sum, price) => sum + price, 0) /
-      prices.length
-    : null;
-
-  const currency =
-    listings.find((listing) => listing.price?.currency_code)
-      ?.price?.currency_code ?? "";
-
-  const phraseCounts = new Map<string, number>();
-
-  listings.forEach((listing) => {
-    const phrases = [
-      ...(listing.tags ?? []),
-      ...listing.title
-        .toLowerCase()
-        .split(/[^a-z0-9]+/)
-        .filter((word) => word.length > 2),
-    ];
-
-    phrases.forEach((phrase) => {
-      const normalized = phrase.trim().toLowerCase();
-
-      if (normalized) {
-        phraseCounts.set(
-          normalized,
-          (phraseCounts.get(normalized) ?? 0) + 1
-        );
-      }
-    });
-  });
-
-  const topPhrases = Array.from(phraseCounts.entries())
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 12);
-
-  function formatPrice(amount: number) {
-    try {
-      return new Intl.NumberFormat(undefined, {
-        style: "currency",
-        currency: currency || "USD",
-      }).format(amount);
-    } catch {
-      return `${amount.toFixed(2)} ${currency}`;
+  function formatDate(timestamp?: number) {
+    if (!timestamp) {
+      return "Not returned";
     }
+
+    return new Date(timestamp * 1000).toLocaleDateString();
   }
 
   return (
     <div className="space-y-8 text-white">
-      {/* Page heading */}
+      {/* Heading */}
       <header>
-        <p className="text-sm font-semibold tracking-widest text-orange-500">
+        <p className="text-sm font-bold tracking-widest text-orange-500">
           ETSY SELLER TOOLS
         </p>
 
@@ -162,166 +165,315 @@ export default function KeywordResearchPage() {
           Keyword Research
         </h1>
 
-        <p className="mt-3 max-w-2xl text-sm leading-6 text-gray-400">
-          Research Etsy listings, compare listed prices, and discover
-          frequently appearing words and phrases.
+        <p className="mt-3 text-gray-400">
+          Explore Etsy search results, listing performance,
+          prices, tags, and categories using real API data.
         </p>
       </header>
 
-      {/* Search */}
+      {/* Keyword search */}
       <form
-        className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:flex-row"
         onSubmit={(event) => {
           event.preventDefault();
           void searchKeyword(0);
         }}
+        className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:flex-row"
       >
-        <div className="flex flex-1 items-center gap-3 rounded-xl border border-slate-700 bg-slate-950 px-4 focus-within:border-orange-500">
-          <span className="text-orange-500" aria-hidden="true">
-            ⌕
-          </span>
-
-          <input
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
-            placeholder="Try canvas tote bag..."
-            aria-label="Search Etsy keywords"
-            className="min-w-0 flex-1 bg-transparent py-3 text-sm text-white outline-none placeholder:text-gray-500"
-          />
-        </div>
+        <input
+          value={keyword}
+          onChange={(event) => setKeyword(event.target.value)}
+          placeholder="Enter a keyword, e.g. silver necklace"
+          className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-white outline-none focus:border-orange-500"
+        />
 
         <button
           type="submit"
           disabled={loading}
-          className="rounded-xl bg-orange-500 px-6 py-3 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
+          className="rounded-xl bg-orange-500 px-7 py-3 font-semibold text-white transition hover:bg-orange-600 disabled:opacity-50"
         >
           {loading ? "Searching..." : "Research Keyword"}
         </button>
       </form>
 
-      {/* Error message */}
-      {error && (
-        <div
-          role="status"
-          className="rounded-xl border border-red-900 bg-red-950/40 p-4 text-sm text-red-300"
+      {/* Filters */}
+      <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900 p-5">
+        <div>
+          <h2 className="text-lg font-semibold">
+            Etsy Search Filters
+          </h2>
+          <p className="mt-1 text-sm text-gray-400">
+            These filters are passed to Etsy's listing search endpoint.
+          </p>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div>
+            <label className="mb-2 block text-sm text-gray-400">
+              Minimum price
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={minPrice}
+              onChange={(event) => setMinPrice(event.target.value)}
+              placeholder="Minimum"
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 outline-none focus:border-orange-500"
+            />
+          </div>
+
+          <div>
+            <label className="mb-2 block text-sm text-gray-400">
+              Maximum price
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={maxPrice}
+              onChange={(event) => setMaxPrice(event.target.value)}
+              placeholder="Maximum"
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 outline-none focus:border-orange-500"
+            />
+          </div>
+
+          <div>
+            <label className="mb-2 block text-sm text-gray-400">
+              Etsy taxonomy ID
+            </label>
+            <input
+              type="number"
+              min="1"
+              value={taxonomyId}
+              onChange={(event) => setTaxonomyId(event.target.value)}
+              placeholder="Category ID"
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 outline-none focus:border-orange-500"
+            />
+          </div>
+
+          <div>
+            <label className="mb-2 block text-sm text-gray-400">
+              Shop location
+            </label>
+            <input
+              value={shopLocation}
+              onChange={(event) => setShopLocation(event.target.value)}
+              placeholder="e.g. United States"
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 outline-none focus:border-orange-500"
+            />
+          </div>
+
+          <div>
+            <label className="mb-2 block text-sm text-gray-400">
+              Buyer country (2-letter code)
+            </label>
+            <input
+              maxLength={2}
+              value={buyerCountry}
+              onChange={(event) => setBuyerCountry(event.target.value)}
+              placeholder="e.g. US"
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 uppercase outline-none focus:border-orange-500"
+            />
+          </div>
+
+          <div>
+            <label className="mb-2 block text-sm text-gray-400">
+              Sort results
+            </label>
+            <select
+              value={sortOn}
+              onChange={(event) => setSortOn(event.target.value)}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 outline-none focus:border-orange-500"
+            >
+              <option value="score">Relevance</option>
+              <option value="created">Creation date</option>
+              <option value="price">Price</option>
+              <option value="updated">Last updated</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-2 block text-sm text-gray-400">
+              Sort order
+            </label>
+            <select
+              value={sortOrder}
+              onChange={(event) => setSortOrder(event.target.value)}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 outline-none focus:border-orange-500"
+            >
+              <option value="desc">Descending</option>
+              <option value="asc">Ascending</option>
+            </select>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled={loading || !keyword.trim()}
+          onClick={() => void searchKeyword(0)}
+          className="rounded-xl border border-orange-500 px-5 py-3 font-semibold text-orange-400 transition hover:bg-orange-500 hover:text-white disabled:opacity-40"
         >
+          Apply Filters
+        </button>
+      </section>
+
+      {/* Errors */}
+      {error && (
+        <div className="rounded-xl border border-red-900 bg-red-950/40 p-4 text-red-300">
           {error}
         </div>
       )}
 
+      {/* Loading */}
       {loading && (
         <p className="text-sm text-gray-400">
-          Fetching matching listings from Etsy...
+          Fetching real Etsy data...
         </p>
       )}
 
-      {/* Research results */}
+      {/* Results */}
       {hasSearched && !loading && (
         <>
-          {/* Metrics */}
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Metric
-              label="Reported Matching Listings"
-              value={total.toLocaleString()}
-              note="Count reported by Etsy API"
-            />
-
-            <Metric
-              label="Listings on This Page"
-              value={listings.length.toString()}
-              note="Results currently displayed"
-            />
-
-            <Metric
-              label="Average Listed Price"
-              value={
-                averagePrice === null
-                  ? "—"
-                  : formatPrice(averagePrice)
-              }
-              note={`${prices.length} listings with valid prices`}
-            />
-
-            <Metric
-              label="Unique Phrases"
-              value={phraseCounts.size.toLocaleString()}
-              note="Words and tags from this page"
-            />
-          </div>
-
-          {/* Keyword phrase discovery */}
-          <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-lg font-semibold">
-                  Keyword Phrase Discovery
-                </h2>
-
-                <p className="mt-1 text-sm text-gray-400">
-                  Frequently appearing words and tags for{" "}
-                  <span className="font-medium text-orange-400">
-                    {searchedKeyword}
-                  </span>
-                </p>
-              </div>
-
-              <span className="rounded-full bg-slate-800 px-3 py-1 text-xs text-gray-300">
-                Current page only
-              </span>
+          {/* Keyword overview */}
+          <section className="space-y-4">
+            <div>
+              <p className="text-sm text-gray-400">
+                KEYWORD OVERVIEW
+              </p>
+              <h2 className="mt-1 text-2xl font-bold">
+                {searchedKeyword}
+              </h2>
             </div>
 
-            {topPhrases.length > 0 ? (
-              <div className="mt-5 flex flex-wrap gap-2">
-                {topPhrases.map(([phrase, count]) => (
-                  <button
-                    key={phrase}
-                    type="button"
-                    onClick={() => {
-                      setKeyword(phrase);
-                      window.scrollTo({
-                        top: 0,
-                        behavior: "smooth",
-                      });
-                    }}
-                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm transition hover:border-orange-500 hover:text-orange-400"
-                    title="Use this phrase as a new search"
-                  >
-                    {phrase}
-                    <span className="ml-2 text-gray-500">
-                      {count}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="mt-4 text-sm text-gray-400">
-                No phrases available yet.
-              </p>
-            )}
-          </section>
-
-          {/* Etsy listings */}
-          <section>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-xl font-semibold">
-                  Matching Etsy Listings
-                </h2>
-
-                <p className="mt-1 text-sm text-gray-400">
-                  Page {Math.floor(offset / limit) + 1} ·{" "}
-                  {listings.length} results
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
+                <p className="text-sm text-gray-400">
+                  Matching Active Listings
+                </p>
+                <p className="mt-3 text-3xl font-bold text-orange-400">
+                  {total.toLocaleString()}
+                </p>
+                <p className="mt-2 text-xs text-gray-500">
+                  Total count reported by Etsy
                 </p>
               </div>
+
+              <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
+                <p className="text-sm text-gray-400">
+                  Listings Returned on This Page
+                </p>
+                <p className="mt-3 text-3xl font-bold">
+                  {listings.length.toLocaleString()}
+                </p>
+                <p className="mt-2 text-xs text-gray-500">
+                  Number of results in this API response
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Listing-level data */}
+          <section className="space-y-4">
+            <div>
+              <h2 className="text-xl font-bold">
+                Listing-Level Data
+              </h2>
+              <p className="mt-1 text-sm text-gray-400">
+                Values below belong to individual listings, not the keyword as a whole.
+              </p>
+            </div>
+
+            <div className="overflow-x-auto rounded-2xl border border-slate-800">
+              <table className="w-full min-w-262.5 text-left text-sm">
+                <thead className="bg-slate-900 text-gray-400">
+                  <tr>
+                    <th className="p-4">Listing</th>
+                    <th className="p-4">Views</th>
+                    <th className="p-4">Favorites</th>
+                    <th className="p-4">Quantity</th>
+                    <th className="p-4">Price</th>
+                    <th className="p-4">Created</th>
+                    <th className="p-4">Category ID</th>
+                  </tr>
+                </thead>
+
+                <tbody>
+                  {listings.map((listing) => (
+                    <tr
+                      key={listing.listing_id}
+                      className="border-t border-slate-800 hover:bg-slate-900/70"
+                    >
+                      <td className="max-w-[320px] p-4">
+                        {listing.url ? (
+                          <a
+                            href={listing.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-medium text-orange-400 hover:text-orange-300"
+                          >
+                            {listing.title}
+                          </a>
+                        ) : (
+                          <span>{listing.title}</span>
+                        )}
+                        <p className="mt-1 text-xs text-gray-500">
+                          ID: {listing.listing_id}
+                        </p>
+                      </td>
+
+                      <td className="p-4">
+                        {listing.views?.toLocaleString() ?? "Not returned"}
+                      </td>
+
+                      <td className="p-4">
+                        {listing.num_favorers?.toLocaleString() ?? "Not returned"}
+                      </td>
+
+                      <td className="p-4">
+                        {listing.quantity?.toLocaleString() ?? "Not returned"}
+                      </td>
+
+                      <td className="p-4 whitespace-nowrap">
+                        {formatPrice(listing.price)}
+                      </td>
+
+                      <td className="p-4 whitespace-nowrap">
+                        {formatDate(
+                          listing.creation_timestamp ??
+                          listing.created_timestamp
+                        )}
+                      </td>
+
+                      <td className="p-4">
+                        {listing.taxonomy_id ?? "Not returned"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              {listings.length === 0 && (
+                <p className="p-6 text-center text-gray-400">
+                  Etsy returned no listings for this search.
+                </p>
+              )}
+            </div>
+
+            {/* Pagination */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-gray-400">
+                Showing {listings.length} listings · Page{" "}
+                {Math.floor(offset / limit) + 1}
+              </p>
 
               <div className="flex gap-2">
                 <button
                   type="button"
-                  disabled={loading || offset === 0}
+                  disabled={offset === 0 || loading}
                   onClick={() =>
                     void searchKeyword(Math.max(0, offset - limit))
                   }
-                  className="rounded-lg border border-slate-700 px-4 py-2 text-sm transition hover:border-orange-500 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:border-orange-500 disabled:opacity-40"
                 >
                   Previous
                 </button>
@@ -329,121 +481,63 @@ export default function KeywordResearchPage() {
                 <button
                   type="button"
                   disabled={
-                    loading ||
                     offset + limit >= total ||
-                    listings.length === 0
+                    listings.length === 0 ||
+                    loading
                   }
                   onClick={() => void searchKeyword(offset + limit)}
-                  className="rounded-lg border border-slate-700 px-4 py-2 text-sm transition hover:border-orange-500 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:border-orange-500 disabled:opacity-40"
                 >
                   Next
                 </button>
               </div>
             </div>
+          </section>
 
-            {listings.length > 0 && (
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                {listings.map((listing) => {
-                  const image =
-                    listing.images?.find((item) => item.url_570xN)
-                      ?.url_570xN ??
-                    listing.images?.find((item) => item.url_170x135)
-                      ?.url_170x135 ??
-                    listing.images?.[0]?.url_75x75;
+          {/* Actual Etsy tags */}
+          <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+            <h2 className="text-xl font-semibold">
+              Related Etsy Tags
+            </h2>
 
-                  const price = listing.price;
+            <p className="mt-2 text-sm text-gray-400">
+              Tags attached to the listings returned on this page.
+            </p>
 
-                  const amount =
-                    price && price.divisor
-                      ? price.amount / price.divisor
-                      : null;
-
-                  return (
-                    <article
-                      key={listing.listing_id}
-                      className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 transition hover:border-orange-500/60"
-                    >
-                      {image ? (
-                        <img
-                          src={image}
-                          alt={listing.title}
-                          loading="lazy"
-                          className="h-52 w-full bg-slate-800 object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-52 items-center justify-center bg-slate-800 text-sm text-gray-500">
-                          No image available
-                        </div>
-                      )}
-
-                      <div className="space-y-3 p-4">
-                        <h3 className="line-clamp-2 min-h-12 font-medium">
-                          {listing.title}
-                        </h3>
-
-                        <p className="text-lg font-bold text-orange-400">
-                          {amount === null
-                            ? "Price unavailable"
-                            : formatPrice(amount)}
-                        </p>
-
-                        {listing.tags && listing.tags.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {listing.tags.slice(0, 5).map((tag) => (
-                              <span
-                                key={tag}
-                                className="rounded-md bg-slate-800 px-2 py-1 text-xs text-gray-300"
-                              >
-                                {tag}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-
-                        {listing.url && (
-                          <a
-                            href={listing.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex text-sm font-medium text-orange-400 transition hover:text-orange-300"
-                          >
-                            View on Etsy ↗
-                          </a>
-                        )}
-                      </div>
-                    </article>
-                  );
-                })}
+            {relatedTags.length > 0 ? (
+              <div className="mt-5 flex flex-wrap gap-2">
+                {relatedTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => {
+                      setKeyword(tag);
+                      window.scrollTo({
+                        top: 0,
+                        behavior: "smooth",
+                      });
+                    }}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-gray-300 transition hover:border-orange-500 hover:text-orange-400"
+                  >
+                    {tag}
+                  </button>
+                ))}
               </div>
+            ) : (
+              <p className="mt-4 text-sm text-gray-500">
+                No tags were returned for these listings.
+              </p>
             )}
           </section>
 
           <p className="text-xs leading-5 text-gray-500">
-            These metrics describe the Etsy API results. They are not
-            verified search volume, sales, clicks, or a validated
-            keyword difficulty score.
+            Data is displayed from Etsy's API response. Listing
+            views, favorites, prices, and quantities describe
+            individual listings. No keyword search volume,
+            difficulty score, or estimated analytics are generated.
           </p>
         </>
       )}
     </div>
   );
 }
-
-function Metric({
-  label,
-  value,
-  note,
-}: {
-  label: string;
-  value: string;
-  note: string;
-}) {
-  return (
-    <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-      <p className="text-sm text-gray-400">{label}</p>
-      <p className="mt-3 wrap-break-word text-2xl font-bold">{value}</p>
-      <p className="mt-2 text-xs text-gray-500">{note}</p>
-    </div>
-  );
-}
-
