@@ -434,7 +434,7 @@ const formatPrice = (price: {
                       </td>
 
                       <td className="p-4 whitespace-nowrap">
-                        {formatPrice(listing.price)}
+                        {listing.price ? formatPrice(listing.price) : "Price not available"}
                       </td>
 
                       <td className="p-4 whitespace-nowrap">
