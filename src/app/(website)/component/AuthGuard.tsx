@@ -14,6 +14,14 @@ export default function AuthGuard({
   const [isChecking, setIsChecking] = useState(true);
 
   useEffect(() => {
+    const sessionStarted = sessionStorage.getItem("auth-session");
+
+    if (!sessionStarted) {
+      localStorage.removeItem("token");
+      localStorage.removeItem("user");
+      sessionStorage.setItem("auth-session", "true");
+    }
+
     const token = localStorage.getItem("token");
 
     if (!token) {
@@ -28,7 +36,9 @@ export default function AuthGuard({
   if (isChecking || !isAuthenticated) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-gray-950">
-        <p className="text-orange-500">Checking authentication...</p>
+        <p className="text-orange-500">
+          Checking authentication...
+        </p>
       </div>
     );
   }

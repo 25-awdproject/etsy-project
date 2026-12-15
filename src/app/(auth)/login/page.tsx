@@ -37,6 +37,7 @@ export default function LoginPage() {
         return;
       }
 
+      sessionStorage.setItem("auth-session", "true");
       // Store JWT token in localStorage
       localStorage.setItem("token", data.token);
 
@@ -101,7 +102,7 @@ export default function LoginPage() {
           </div>
 
           {message && (
-            <p className="text-center text-sm text-orange-400">
+            <p className="text-center text-sm text-green-500">
               {message}
             </p>
           )}
