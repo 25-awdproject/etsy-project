@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 type EtsyPrice = {
   amount: number;
@@ -34,6 +34,11 @@ type EtsyResponse = {
   error?: string;
 };
 
+type FavoriteKeywordRecord = {
+  _id: string;
+  keyword: string;
+};
+
 export default function KeywordResearchPage() {
   const [keyword, setKeyword] = useState("");
   const [searchedKeyword, setSearchedKeyword] = useState("");
@@ -43,6 +48,10 @@ export default function KeywordResearchPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [hasSearched, setHasSearched] = useState(false);
+    const [favoriteKeywords, setFavoriteKeywords] = useState<
+    FavoriteKeywordRecord[]
+  >([]);
+  const [favoriteLoading, setFavoriteLoading] = useState(false);
 
   // Etsy-supported search filters
   const [minPrice, setMinPrice] = useState("");
@@ -54,6 +63,28 @@ export default function KeywordResearchPage() {
   const [sortOrder, setSortOrder] = useState("desc");
 
   const limit = 20;
+    useEffect(() => {
+    async function loadFavoriteKeywords() {
+      try {
+        const token = localStorage.getItem("token");
+        if (!token) return;
+
+        const response = await fetch("/api/favorite-keywords", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+
+        const data = await response.json();
+
+        if (response.ok) {
+          setFavoriteKeywords(data.keywords || []);
+        }
+      } catch (error) {
+        console.error("Failed to load favorite keywords:", error);
+      }
+    }
+
+    loadFavoriteKeywords();
+  }, []);
 
   async function searchKeyword(nextOffset = 0) {
     const term = keyword.trim();
@@ -124,7 +155,58 @@ export default function KeywordResearchPage() {
       setLoading(false);
     }
   }
+      async function toggleFavoriteKeyword() {
+    const term = searchedKeyword.trim();
+    if (!term || favoriteLoading) return;
 
+    try {
+      setFavoriteLoading(true);
+      setError("");
+
+      const token = localStorage.getItem("token");
+      if (!token) {
+        throw new Error("Please log in to save favorite keywords.");
+      }
+
+      const existingFavorite = favoriteKeywords.find(
+        (item) => item.keyword.toLowerCase() === term.toLowerCase()
+      );
+
+      const response = existingFavorite
+        ? await fetch(`/api/favorite-keywords?id=${existingFavorite._id}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${token}` },
+          })
+        : await fetch("/api/favorite-keywords", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ keyword: term }),
+          });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Favorite operation failed.");
+      }
+
+      if (existingFavorite) {
+        setFavoriteKeywords((previous) =>
+          previous.filter((item) => item._id !== existingFavorite._id)
+        );
+      } else {
+        setFavoriteKeywords((previous) => [...previous, data.favorite]);
+      }
+    } catch (error) {
+      setError(
+        error instanceof Error ? error.message : "Something went wrong."
+      );
+    } finally {
+      setFavoriteLoading(false);
+    }
+  }
   // Actual tags from the listings returned by Etsy.
   const relatedTags = Array.from(
     new Set(
@@ -132,17 +214,17 @@ export default function KeywordResearchPage() {
     )
   );
 
-  
-const formatPrice = (price: {
-  amount: number;
-  divisor: number;
-  currency_code: string;
-}) => {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: price.currency_code,
-  }).format(price.amount / price.divisor);
-};
+
+  const formatPrice = (price: {
+    amount: number;
+    divisor: number;
+    currency_code: string;
+  }) => {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: price.currency_code,
+    }).format(price.amount / price.divisor);
+  };
 
 
   function formatDate(timestamp?: number) {
@@ -340,9 +422,28 @@ const formatPrice = (price: {
               <p className="text-sm text-gray-400">
                 KEYWORD OVERVIEW
               </p>
-              <h2 className="mt-1 text-2xl font-bold">
-                {searchedKeyword}
-              </h2>
+                  <div className="mt-2 flex flex-wrap items-center gap-3">
+      <h2 className="text-2xl font-bold">
+        {searchedKeyword}
+      </h2>
+
+      <button
+        type="button"
+        onClick={toggleFavoriteKeyword}
+        disabled={favoriteLoading}
+        className="rounded-lg border border-slate-700 px-4 py-2 text-sm font-semibold transition hover:border-orange-500 disabled:opacity-50"
+      >
+        {favoriteLoading
+          ? "Please wait..."
+          : favoriteKeywords.some(
+                (item) =>
+                  item.keyword.toLowerCase() ===
+                  searchedKeyword.toLowerCase()
+              )
+            ? "★ Saved"
+            : "☆ Add to Favorites"}
+      </button>
+    </div>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
@@ -538,6 +639,7 @@ const formatPrice = (price: {
           </p>
         </>
       )}
+      
     </div>
   );
 }

@@ -1,5 +1,4 @@
 
-
 "use client";
 
 import { useEffect, useState } from "react";
@@ -19,6 +18,12 @@ type EtsyResponse = {
   results: EtsyShop[];
 };
 
+type SavedShopResponse = {
+  success?: boolean;
+  shops?: { shop_id: number }[];
+  message?: string;
+};
+
 export default function ShopAnalyzer() {
   const [shopName, setShopName] = useState("");
   const [shopData, setShopData] = useState<EtsyResponse | null>(null);
@@ -27,49 +32,111 @@ export default function ShopAnalyzer() {
   const [error, setError] = useState("");
 
   const [savedShopIds, setSavedShopIds] = useState<number[]>([]);
+  const [savingShopIds, setSavingShopIds] = useState<number[]>([]);
 
+  // Load saved shops from MongoDB
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem("etsy-saved-shops");
+    async function loadSavedShops() {
+      try {
+        const token = localStorage.getItem("token");
 
-      if (stored) {
-        const savedShops: EtsyShop[] = JSON.parse(stored);
-        setSavedShopIds(savedShops.map((shop) => shop.shop_id));
+        if (!token) {
+          setError("Please log in to access saved shops.");
+          return;
+        }
+
+        const response = await fetch("/api/saved-shops", {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+
+        const data: SavedShopResponse = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.message || "Failed to load saved shops.");
+        }
+
+        setSavedShopIds(
+          (data.shops || []).map((shop) => shop.shop_id)
+        );
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Failed to load saved shops."
+        );
       }
-    } catch {
-      setSavedShopIds([]);
     }
+
+    loadSavedShops();
   }, []);
 
-  function toggleSavedShop(shop: EtsyShop) {
-    let savedShops: EtsyShop[] = [];
+  // Save or remove a shop using MongoDB API
+  async function toggleSavedShop(shop: EtsyShop) {
+    const alreadySaved = savedShopIds.includes(shop.shop_id);
 
     try {
-      const stored = localStorage.getItem("etsy-saved-shops");
-      savedShops = stored ? JSON.parse(stored) : [];
-    } catch {
-      savedShops = [];
+      const token = localStorage.getItem("token");
+
+      if (!token) {
+        throw new Error("Please log in to save shops.");
+      }
+
+      setSavingShopIds((previous) => [...previous, shop.shop_id]);
+      setError("");
+
+      const response = alreadySaved
+        ? await fetch(
+          `/api/saved-shops?shop_id=${shop.shop_id}`,
+          {
+            method: "DELETE",
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          }
+        )
+        : await fetch("/api/saved-shops", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            shop_id: shop.shop_id,
+            shop_name: shop.shop_name,
+            title: shop.title || "",
+            currency_code: shop.currency_code || "",
+            listing_active_count: shop.listing_active_count || 0,
+          }),
+        });
+
+      const data: { message?: string } = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to update saved shops.");
+      }
+
+      setSavedShopIds((previous) =>
+        alreadySaved
+          ? previous.filter((id) => id !== shop.shop_id)
+          : [...previous, shop.shop_id]
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong."
+      );
+    } finally {
+      setSavingShopIds((previous) =>
+        previous.filter((id) => id !== shop.shop_id)
+      );
     }
-
-    const alreadySaved = savedShops.some(
-      (savedShop) => savedShop.shop_id === shop.shop_id
-    );
-
-    const updatedShops = alreadySaved
-      ? savedShops.filter(
-        (savedShop) => savedShop.shop_id !== shop.shop_id
-      )
-      : [...savedShops, shop];
-
-    localStorage.setItem(
-      "etsy-saved-shops",
-      JSON.stringify(updatedShops)
-    );
-
-    setSavedShopIds(updatedShops.map((savedShop) => savedShop.shop_id));
   }
 
   const shopsPerPage = 20;
+
   const totalPages = Math.ceil(
     (shopData?.count ?? 0) / shopsPerPage
   );
@@ -85,7 +152,8 @@ export default function ShopAnalyzer() {
         `/api/etsy-test?shop_name=${encodeURIComponent(name)}&limit=${shopsPerPage}&offset=${offset}`
       );
 
-      const data: EtsyResponse | { error?: string } = await response.json();
+      const data: EtsyResponse | { error?: string } =
+        await response.json();
 
       if (!response.ok) {
         throw new Error(
@@ -97,14 +165,19 @@ export default function ShopAnalyzer() {
       setCurrentPage(page);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Something went wrong."
+        err instanceof Error
+          ? err.message
+          : "Something went wrong."
       );
     } finally {
       setLoading(false);
     }
   }
 
-  function handleAnalyze(event: React.FormEvent<HTMLFormElement>) {
+
+  async function handleAnalyze(
+    event: React.FormEvent<HTMLFormElement>
+  ) {
     event.preventDefault();
 
     if (!shopName.trim()) {
@@ -113,29 +186,48 @@ export default function ShopAnalyzer() {
     }
 
     const query = shopName.trim();
+    let historyError = "";
 
     try {
-      const stored = localStorage.getItem("etsy-search-history");
-      const history: string[] = stored ? JSON.parse(stored) : [];
+      const token = localStorage.getItem("token");
 
-      const updatedHistory = [
-        query,
-        ...history.filter(
-          (item) => item.toLowerCase() !== query.toLowerCase()
-        ),
-      ].slice(0, 20);
+      if (!token) {
+        throw new Error("Please log in to save search history.");
+      }
 
-      localStorage.setItem(
-        "etsy-search-history",
-        JSON.stringify(updatedHistory)
-      );
-    } catch {
-      // Continue searching even if history cannot be saved.
+      const response = await fetch("/api/search-history", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          shopName: query,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.message || "Failed to save search history."
+        );
+      }
+    } catch (err) {
+      historyError =
+        err instanceof Error
+          ? err.message
+          : "Failed to save search history.";
     }
 
     setShopData(null);
-    fetchShops(shopName.trim(), 1);
+    await fetchShops(query, 1);
+
+    if (historyError) {
+      setError(historyError);
+    }
   }
+
 
   return (
     <main className="min-h-screen bg-gray-950 px-5 py-14 text-white sm:px-8">
@@ -195,8 +287,10 @@ export default function ShopAnalyzer() {
             ) : (
               <div className="grid gap-4 sm:grid-cols-2">
                 {shopData.results.map((shop) => (
-                  <div key={shop.shop_id} className="rounded-xl border border-gray-800 bg-gray-900 p-5">
-
+                  <div
+                    key={shop.shop_id}
+                    className="rounded-xl border border-gray-800 bg-gray-900 p-5"
+                  >
                     <div className="flex items-start justify-between gap-3">
                       <h2 className="text-xl font-bold">
                         {shop.shop_name}
@@ -205,6 +299,7 @@ export default function ShopAnalyzer() {
                       <button
                         type="button"
                         onClick={() => toggleSavedShop(shop)}
+                        disabled={savingShopIds.includes(shop.shop_id)}
                         aria-label={
                           savedShopIds.includes(shop.shop_id)
                             ? "Remove saved shop"
@@ -215,9 +310,13 @@ export default function ShopAnalyzer() {
                             ? "Remove from saved shops"
                             : "Save shop"
                         }
-                        className="shrink-0 rounded-lg border border-gray-700 p-2 text-orange-400 hover:bg-gray-800"
+                        className="shrink-0 rounded-lg border border-gray-700 p-2 text-orange-400 hover:bg-gray-800 disabled:opacity-50"
                       >
-                        {savedShopIds.includes(shop.shop_id) ? "★" : "☆"}
+                        {savingShopIds.includes(shop.shop_id)
+                          ? "..."
+                          : savedShopIds.includes(shop.shop_id)
+                            ? "★"
+                            : "☆"}
                       </button>
                     </div>
 
@@ -234,7 +333,9 @@ export default function ShopAnalyzer() {
                       <p>Currency: {shop.currency_code || "—"}</p>
                       <p>
                         Status:{" "}
-                        {shop.is_vacation ? "On vacation" : "Not on vacation"}
+                        {shop.is_vacation
+                          ? "On vacation"
+                          : "Not on vacation"}
                       </p>
                     </div>
 

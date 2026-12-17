@@ -9,7 +9,7 @@ const pages = [
   { name: "Keyword Difficulty", href: "/keyword-difficulty" },
   { name: "Keyword Clustering", href: "/keyword-clustering" },
   { name: "Saved Shops", href: "/saved-shops" },
-  { name: "Favorites", href: "/favorites" },
+  { name: "Favorite Kewywords", href: "/favorite-keywords" },
   { name: "Search History", href: "/search-history" },
   { name: "Market Trends", href: "/market-trends" },
   { name: "Reports", href: "/reports" },
